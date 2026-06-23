@@ -2,6 +2,7 @@ import telebot
 import json
 import os
 from datetime import datetime
+from telebot import types  # ← добавили для кнопок
 
 # ==============================
 # НАСТРОЙКИ
@@ -17,6 +18,9 @@ bot = telebot.TeleBot(TOKEN)
 user_states = {}   # chat_id → текущий шаг диалога
 user_data = {}     # chat_id → собранные данные
 admin_chat_id = None  # заполнится когда вы напишете боту /start
+
+# ← НОВОЕ: хранит данные заявок для кнопки подтверждения
+pending_confirmations = {}  # message_id → данные заявки (chat_id клиента + его данные)
 
 STATES = {
     "idle": "idle",
@@ -166,6 +170,7 @@ def handle_text(message):
         data = user_data[chat_id].copy()
         username = message.from_user.username
         data["telegram"] = f"@{username}" if username else f"id:{chat_id}"
+        data["client_chat_id"] = chat_id  # ← НОВОЕ: запоминаем chat_id клиента
 
         # Сохраняем в файл
         save_registration(data)
@@ -182,9 +187,19 @@ def handle_text(message):
             parse_mode="Markdown"
         )
 
-        # Уведомление администратору
+        # Уведомление администратору — ТЕПЕРЬ С КНОПКОЙ
         if admin_chat_id:
-            bot.send_message(
+
+            # ← НОВОЕ: создаём кнопку «Подтвердить»
+            markup = types.InlineKeyboardMarkup()
+            confirm_btn = types.InlineKeyboardButton(
+                "✅ Подтвердить заявку",
+                callback_data=f"confirm_{chat_id}"
+            )
+            markup.add(confirm_btn)
+
+            # Отправляем уведомление с кнопкой
+            sent = bot.send_message(
                 admin_chat_id,
                 f"🔔 *Новая заявка на курс!*\n\n"
                 f"👤 Родитель: {data['parent_name']}\n"
@@ -192,8 +207,17 @@ def handle_text(message):
                 f"📞 Телефон: {data['phone']}\n"
                 f"💬 Telegram: {data['telegram']}\n"
                 f"🕐 Время: {data['timestamp']}",
-                parse_mode="Markdown"
+                parse_mode="Markdown",
+                reply_markup=markup  # ← кнопка прикреплена к сообщению
             )
+
+            # ← НОВОЕ: сохраняем данные заявки — нужны когда нажмёте кнопку
+            pending_confirmations[sent.message_id] = {
+                "client_chat_id": chat_id,
+                "parent_name": data["parent_name"],
+                "child_info": data["child_info"],
+            }
+
         else:
             print(f"⚠️ Нет admin_chat_id — отправьте /start боту с аккаунта @{ADMIN_USERNAME}")
 
@@ -206,6 +230,55 @@ def handle_text(message):
             "• /info — о курсе\n"
             "• /help — помощь"
         )
+
+
+# ==============================
+# ← НОВОЕ: ОБРАБОТКА КНОПКИ «ПОДТВЕРДИТЬ»
+# ==============================
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("confirm_"))
+def handle_confirm(call):
+    # Получаем chat_id клиента из кнопки
+    client_chat_id = int(call.data.split("_")[1])
+
+    # Находим данные заявки
+    data = None
+    for msg_id, d in pending_confirmations.items():
+        if d["client_chat_id"] == client_chat_id:
+            data = d
+            break
+
+    if data:
+        # Пишем клиенту
+        bot.send_message(
+            client_chat_id,
+            "🎉 *Отличная новость!*\n\n"
+            f"Ваша заявка на курс *«КТО Я»* подтверждена!\n\n"
+            f"Гульнара свяжется с вами в ближайшее время для уточнения деталей.\n\n"
+            "Если есть вопросы — просто напишите здесь 😊",
+            parse_mode="Markdown"
+        )
+
+        # Обновляем сообщение у администратора — убираем кнопку, ставим отметку
+        bot.edit_message_text(
+            chat_id=call.message.chat.id,
+            message_id=call.message.message_id,
+            text=call.message.text + "\n\n✅ *Подтверждено* — клиент уведомлён",
+            parse_mode="Markdown"
+        )
+
+        # Убираем кнопку
+        bot.edit_message_reply_markup(
+            chat_id=call.message.chat.id,
+            message_id=call.message.message_id,
+            reply_markup=None
+        )
+
+        # Отвечаем на нажатие кнопки (убирает индикатор загрузки)
+        bot.answer_callback_query(call.id, "✅ Клиент уведомлён!")
+
+    else:
+        bot.answer_callback_query(call.id, "⚠️ Заявка не найдена")
 
 
 # ==============================
