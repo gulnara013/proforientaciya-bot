@@ -6,7 +6,7 @@ from datetime import datetime
 # ==============================
 # НАСТРОЙКИ
 # ==============================
-TOKEN = "8940925911:AAGk7ykyYIVgIpdfxotkhpU17g3OzG0qUzE"
+TOKEN = os.environ.get('TOKEN', '8940925911:AAGk7ykyYIVgIpdfxotkhpU17g3OzGOqUzE')
 ADMIN_USERNAME = "gulnara_013"  # ваш username без @
 
 bot = telebot.TeleBot(TOKEN)
